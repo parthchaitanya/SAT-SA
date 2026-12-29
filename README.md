@@ -1,102 +1,132 @@
-# Supervisory Analytics Tool for SOC Assessment (SAT-SA)
+# SAT-SA: Supervisory Analytics Tool for SOC Assessment
 
-**SAT-SA** is an air-gapped, supervisory intelligence proof-of-concept designed for **NCIIPC supervisors** to evaluate already-generated SOC case-management records across **Critical Sector Entities (CSEs)**.
+A proof of concept that reviews how Security Operations Center (SOC) analysts handled past cases. It flags weak case handling and missing data, ranks analysts and organizations by review priority, and explains each result in plain language using a local LLM.
 
-Instead of analyzing AI agents or doing real-time threat detection, SAT-SA focuses on **HUMAN ANALYST BEHAVIOR**:
-1. **Positive Space Gaps (Visible Human Errors)**: Unescalated critical alerts, blank/minimal investigation notes, copy-pasted boilerplate templates, and impossibly fast closures.
-2. **Negative Space Gaps (Missing Indicators & Telemetry Blindspots)**: CSEs missing expected alert categories, statistical low-throughput analysts (Z-score/IQR outliers), telemetry silence/blackout windows, and systematic omission of forensic evidence flags.
-3. **Supervisory Risk Scoring**: Composite multi-factor risk index (0–100) prioritizing analysts and entities needing manual supervisory intervention.
-4. **Local Ollama Explainability**: Plain-language supervisory briefings generated locally via Ollama (`llama3.2:latest` / `llama3.2:3b`), with an air-gapped deterministic fallback.
+**Tech stack:** Python · Streamlit · Pandas · NumPy · Pydantic · Ollama (Llama 3.2) · YAML · Faker
 
----
+Built for Smart India Hackathon problem statement SIH26157. This is a student prototype using synthetic data. It is not an official NCIIPC or NTRO product.
 
-## 🏗️ Architecture & Philosophy
+## Why
 
+Supervisors cannot read every closed SOC case. Some problems are visible in the record, such as a critical alert closed without escalation. Others only show up as something *missing*, such as an organization that stops reporting a type of alert. SAT-SA looks for both.
+
+- **Positive space gaps:** mistakes visible in a case record
+- **Negative space gaps:** expected activity or evidence that is absent
+
+## Features
+
+- **Eight detection rules** with evidence attached to every finding
+- **Peer benchmarking** using z-scores and interquartile range (IQR) fences
+- **Risk scores from 0 to 100** for analysts and organizations, with weights set in YAML
+- **Local LLM briefings** through Ollama, with a rule-based fallback when it is not running
+- **Five-tab Streamlit dashboard** covering overview, both gap types, drill-down and export
+- **Exports** in Markdown, CSV and JSON
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Synthetic SOC cases] --> B[Positive gap engine<br/>4 rules]
+    A --> C[Negative gap engine<br/>4 rules]
+    P[Peer benchmarking] --> C
+    B --> D[Risk scoring<br/>0 to 100]
+    C --> D
+    D --> E[Streamlit dashboard]
+    E --> F{Ollama running?}
+    F -->|Yes| G[Llama 3.2 briefing]
+    F -->|No| H[Rule-based briefing]
 ```
-c:\Users\HP\OneDrive\Desktop\SIH\
-├── config\
-│   └── rules.yaml                 # Configurable thresholds, z-score limits, and scoring weights
-├── core\
-│   ├── schema.py                  # Pydantic data models for records, findings, and scores
-│   ├── data_generator.py          # 100-150 synthetic records across 10 CSEs & 7 analysts (~25% injected gaps)
-│   ├── positive_gap_engine.py     # Rule-based positive gap detection (POS_01 to POS_04)
-│   ├── negative_gap_engine.py     # Negative space gap detection (NEG_01 to NEG_04)
-│   ├── peer_benchmarking.py       # Peer baseline statistical computations (z-score, IQR, sector-level distributions)
-│   ├── risk_scoring.py            # Composite multi-factor supervisory risk scoring (0-100) & ranking
-│   └── explainability.py          # Local Ollama LLM rationale generation + structured fallback synthesizer
-├── app.py                         # Single Streamlit Cyber-Command Dashboard (In-process execution)
-├── test_pipeline.py               # Standalone end-to-end pipeline test script
-├── requirements.txt               # Dependencies
-└── README.md                      # Documentation & instructions
-```
 
-- **In-Process Python**: All analytical engines run directly inside the Streamlit process. No FastAPI, no separate backend server, no REST overhead.
-- **Air-Gapped Guarantee**: 100% offline. Zero external network calls.
+## Detection rules
 
----
+| ID | Rule | Triggers when |
+|---|---|---|
+| POS_01 | Minimal notes | Notes have fewer than 6 words or 25 characters, or only a trivial keyword |
+| POS_02 | Unescalated alert | A high or critical alert is closed without escalation |
+| POS_03 | Repeated notes | An analyst uses the same note text in two or more cases |
+| POS_04 | Rushed closure | A case closes faster than the minimum for its severity (2 to 15 minutes) |
+| NEG_01 | Telemetry blindspot | An organization has few or no alerts of a type its peers report |
+| NEG_02 | Low case volume | An analyst's z-score is -1.4 or lower, or volume is below the IQR fence |
+| NEG_03 | Silence window | Alerts in a 10-day window fall to 20% or less of the organization's average |
+| NEG_04 | Missing evidence | At least 30% of an analyst's cases, or twice the group rate, lack complete evidence |
 
-## 🚀 Quickstart Guide
+## Risk scoring
 
-### 1. Prerequisites
-- Python 3.10+
-- (Optional but recommended) [Ollama](https://ollama.com/) installed locally for LLM explainability.
+| Analyst factor | Weight | Organization factor | Weight |
+|---|---|---|---|
+| Cases with positive gaps | 35% | Telemetry blindspots | 40% |
+| Negative gap impact | 25% | Silence windows | 30% |
+| Unescalated high or critical cases | 20% | Cases with positive gaps | 20% |
+| Missing evidence | 10% | Missing evidence | 10% |
+| Low-volume penalty | 10% | | |
 
-### 2. Install Dependencies
+Scores are meant to help a supervisor decide what to review first. They are not a verdict on an analyst's performance.
+
+## Sample results
+
+Output of `python test_pipeline.py` on the default dataset (140 cases, seed 42):
+
+| Measure | Result |
+|---|---|
+| Cases, organizations, analysts | 140, 10, 7 |
+| Positive gap findings | 62 |
+| Negative gap findings | 31 |
+| Highest-ranked analysts | The 3 given planted case-handling problems |
+
+The dataset is synthetic and was written alongside the rules, so these results show that the pipeline works, not how accurate it would be on real cases.
+
+## Getting started
+
+Requires Python 3.10 or later.
+
+**1. Clone and install**
+
 ```bash
+git clone https://github.com/parthchaitanya/SAT-SA.git
+cd SAT-SA
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 3. Setting Up Ollama (Local LLM)
-If you wish to use the local LLM explainability feature:
-```bash
-# Pull the recommended model
-ollama pull llama3.2:latest
-# or
-ollama pull llama3.2:3b
-```
-> **Note**: If Ollama is not installed or running, SAT-SA automatically falls back to an offline deterministic synthesizer without interruption or errors.
+**2. Set up the local LLM (optional)**
 
-### 4. Run the Application
+Install [Ollama](https://ollama.com), then run:
+
+```bash
+ollama pull llama3.2
+```
+
+**3. Run the dashboard**
+
 ```bash
 streamlit run app.py
 ```
-Open your browser at `http://localhost:8501`.
 
----
+Open http://localhost:8501. To run the pipeline without the dashboard, use `python test_pipeline.py`.
 
-## 📊 Core Analytical Modules & Rules
+## Project structure
 
-### 1. Positive Space Gap Engine (Direct Mistakes)
-| Rule ID | Name | Description |
-|---|---|---|
-| **POS_01** | Minimal Investigation Notes | Notes < 6 words or < 25 chars or trivial non-informative keywords ("ok", "done", "fp"). |
-| **POS_02** | Unescalated High/Critical Severity | High or Critical severity alerts closed locally without CIRT / L2 escalation. |
-| **POS_03** | Templated / Boilerplate Notes | Reusing identical/near-identical template text verbatim across multiple distinct cases. |
-| **POS_04** | Premature / Rushed Closure | `time_to_close_minutes` below minimum realistic triage duration for that severity. |
-
-### 2. Negative Space Gap Engine (Missing Indicators & Anomalies)
-| Rule ID | Name | Description |
-|---|---|---|
-| **NEG_01** | Telemetry Blindspots | Entities with zero/near-zero alerts in categories consistently observed across peer entities. |
-| **NEG_02** | Analyst Volume Low Outliers | Analysts whose case volume is a statistical outlier vs peer group ($Z < -1.4$ or below IQR fence). |
-| **NEG_03** | Entity Silence Windows | Multi-day periods where entity alert volume drops to zero or >80% below baseline. |
-| **NEG_04** | Evidence Omission Patterns | Analysts with unusually high percentage ($\ge 30\%$) of closed cases lacking forensic evidence. |
-
-### 3. Supervisory Risk Scoring
-Composite risk index ($0 - 100$) dynamically weights:
-- Positive Gap Ratio (35%)
-- Negative Space Impact (25%)
-- Unescalated Critical Alert Ratio (20%)
-- Missing Evidence Ratio (10%)
-- Volume / Workload Penalty (10%)
-
----
-
-## 🧪 Verification & Standalone Test
-
-To verify the analytical engines and Ollama connection standalone:
-```bash
-python test_pipeline.py
+```text
+├── app.py                        # Streamlit dashboard
+├── config/rules.yaml             # Thresholds, weights and model settings
+├── core/
+│   ├── schema.py                 # Pydantic models
+│   ├── data_generator.py         # Synthetic case records
+│   ├── positive_gap_engine.py    # POS_01 to POS_04
+│   ├── negative_gap_engine.py    # NEG_01 to NEG_04
+│   ├── peer_benchmarking.py      # Z-scores, IQR and peer averages
+│   ├── risk_scoring.py           # Composite risk scores
+│   └── explainability.py         # Ollama and fallback briefings
+├── test_pipeline.py              # End-to-end pipeline run
+└── requirements.txt
 ```
 
----
+## Known limitations
+
+- The dashboard uses generated data only. There is no upload for real case records yet.
+- NEG_03 is too sensitive for small datasets: it flags all 10 organizations in the default data, although only one silence window was planted.
+- NEG_01 also flags gaps caused by chance, because each organization has few cases.
+- POS_03 matches identical notes only. `note_similarity_threshold` in `rules.yaml` is not used yet.
+- Analysis and LLM calls run locally, but the dashboard requests fonts from Google. Remove that import for a fully offline setup.
+- `test_pipeline.py` runs the pipeline and prints results. It does not contain assertions.
